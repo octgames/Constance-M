@@ -7,27 +7,41 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Find port words
+      - name: Extract Russian strings
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download -R "$GITHUB_REPOSITORY" -p '*.apk' -O game.apk
           cat > find.py <<'EOF'
-          import zipfile, io
-          words = ['Настройки порта', 'Управление', 'Сброс настроек', 'Поделиться логами', 'Температура и устройство']
-          def walk(z, prefix):
-              for i in z.infolist():
-                  data = z.read(i)
-                  name = prefix + i.filename
-                  if data[:4] == b'PK\x03\x04':
-                      walk(zipfile.ZipFile(io.BytesIO(data)), name + '!')
-                      continue
-                  for w in words:
-                      esc = ''.join(c if ord(c) < 128 else '\\u%04x' % ord(c) for c in w)
-                      for kind, b in (('utf8', w.encode()), ('utf16', w.encode('utf-16-le')), ('escaped', esc.encode())):
-                          if b in data:
-                              print(name, '|', kind, '|', w)
-          walk(zipfile.ZipFile('game.apk'), '')
-          print('DONE')
+          import zipfile, re, struct, json
+          z = zipfile.ZipFile('game.apk')
+          u = lambda d, o: struct.unpack_from('<I', d, o)[0]
+          ru = re.compile('[А-Яа-яЁё]')
+          out = []
+          for name in z.namelist():
+              if re.fullmatch(r'classes\d*\.dex', name):
+                  d = z.read(name)
+                  for i in range(u(d, 0x38)):
+                      p = u(d, u(d, 0x3C) + 4 * i)
+                      while d[p] & 0x80:
+                          p += 1
+                      p += 1
+                      s = d[p:d.index(0, p)].decode('utf-8', 'replace')
+                      if ru.search(s):
+                          out.append('DEX ' + json.dumps(s, ensure_ascii=False))
+          d = z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat')
+          table, size, data = u(d, 8), u(d, 12), u(d, 16)
+          print('metadata version', u(d, 4))
+          for o in range(table, table + size, 8):
+              length, index = u(d, o), u(d, o + 4)
+              s = d[data + index:data + index + length].decode('utf-8', 'replace')
+              if length < 600 and ru.search(s):
+                  out.append('META ' + json.dumps(s, ensure_ascii=False))
+          open('strings.txt', 'w', encoding='utf-8').write('\n'.join(out))
+          print('TOTAL', len(out))
           EOF
           python3 find.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strings
+          path: strings.txt
