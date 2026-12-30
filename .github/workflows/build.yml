@@ -1,0 +1,33 @@
+name: Build Arabic APK
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack, translate, build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1 -p '*.apk' -O game.apk
+          wget -q https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar -O apktool.jar
+          java -jar apktool.jar d -r game.apk -o out
+          python3 translate.py
+          java -jar apktool.jar b out -o unsigned.apk
+      - name: Sign
+        run: |
+          if [ ! -f sign.jks ]; then
+            keytool -genkeypair -keystore sign.jks -alias key -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname CN=arabic
+            git add sign.jks
+            git -c user.name=bot -c user.email=bot@example.com commit -m "Add key"
+            git push
+          fi
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/zipalign -p 4 unsigned.apk aligned.apk
+          $BT/apksigner sign --ks sign.jks --ks-pass pass:123456 --out game-arabic.apk aligned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-arabic
+          path: game-arabic.apk
