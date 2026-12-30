@@ -5,39 +5,29 @@ permissions:
 jobs:
   find:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Search everything
+      - name: Find port words
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download -R "$GITHUB_REPOSITORY" -p '*.apk' -O game.apk
           cat > find.py <<'EOF'
-          import zipfile, io, re, os
-          os.makedirs('out/images', exist_ok=True)
-          res = open('out/found2.txt', 'w', encoding='utf-8')
-          pat = re.compile(r'[^\x00-\x1f\ufffd]*[А-Яа-яЁё]{2}[^\x00-\x1f\ufffd]*')
-          seen = set()
-          def scan(data, name):
-              for enc, off in (('utf-8', 0), ('utf-16-le', 0), ('utf-16-le', 1)):
-                  for s in pat.findall(data[off:].decode(enc, 'replace')):
-                      if s not in seen and len(s) < 600:
-                          seen.add(s)
-                          res.write(name + ' | ' + s + '\n')
+          import zipfile, io
+          words = ['Настройки порта', 'Управление', 'Сброс настроек', 'Поделиться логами', 'Температура и устройство']
           def walk(z, prefix):
               for i in z.infolist():
                   data = z.read(i)
                   name = prefix + i.filename
                   if data[:4] == b'PK\x03\x04':
                       walk(zipfile.ZipFile(io.BytesIO(data)), name + '!')
-                  elif name.lower().endswith(('.png', '.jpg', '.webp')):
-                      if len(data) > 60000:
-                          open('out/images/' + re.sub(r'[/!]', '_', name), 'wb').write(data)
-                  else:
-                      scan(data, name)
+                      continue
+                  for w in words:
+                      esc = ''.join(c if ord(c) < 128 else '\\u%04x' % ord(c) for c in w)
+                      for kind, b in (('utf8', w.encode()), ('utf16', w.encode('utf-16-le')), ('escaped', esc.encode())):
+                          if b in data:
+                              print(name, '|', kind, '|', w)
           walk(zipfile.ZipFile('game.apk'), '')
+          print('DONE')
           EOF
           python3 find.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: found2
-          path: out
